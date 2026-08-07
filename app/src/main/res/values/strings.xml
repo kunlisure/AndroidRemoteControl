@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">远程被控</string>
+    <string name="channel_name">远程控制服务</string>
+    <string name="channel_desc">前台运行远程被控服务</string>
+</resources>

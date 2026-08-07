@@ -1,0 +1,32 @@
+apply plugin: 'com.android.application'
+
+android {
+    compileSdk 34
+    namespace "com.remote.server"
+
+    defaultConfig {
+        applicationId "com.remote.server"
+        minSdk 26
+        targetSdk 34
+        versionCode 1
+        versionName "1.0"
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    // Java-WebSocket：被控端 WebSocket 服务器
+    implementation 'org.java-websocket:Java-WebSocket:1.5.3'
+    // NanoHTTPD：文件上传/下载 HTTP 服务器
+    implementation 'org.nanohttpd:nanohttpd:2.3.1'
+}

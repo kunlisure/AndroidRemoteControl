@@ -1,0 +1,457 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>安卓远程控制 - 控制端</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: "Microsoft YaHei", Arial, sans-serif; background: #1e1f22; color: #e6e6e6; }
+  .topbar { display: flex; align-items: center; gap: 10px; padding: 8px 14px; background: #2b2d31; border-bottom: 1px solid #1b1c1f; }
+  .topbar h1 { font-size: 16px; font-weight: 600; margin-right: auto; }
+  .pill { font-size: 12px; padding: 3px 10px; border-radius: 10px; background: #3a3d43; }
+  .pill.ok { background: #2f7d4f; } .pill.bad { background: #8a3b3b; }
+  button { cursor: pointer; border: none; border-radius: 6px; padding: 7px 12px; font-size: 13px; background: #4a4d54; color: #fff; }
+  button:hover { background: #5a5d64; }
+  button.primary { background: #3b6fb5; } button.primary:hover { background: #4682cc; }
+  button.danger { background: #8a3b3b; }
+  input, select { background: #2b2d31; border: 1px solid #3a3d43; color: #e6e6e6; border-radius: 6px; padding: 6px 9px; font-size: 13px; }
+  .main { display: flex; gap: 10px; padding: 10px; height: calc(100vh - 46px); }
+  .screen-wrap { flex: 1; display: flex; flex-direction: column; background: #15161a; border-radius: 8px; overflow: hidden; }
+  .screen-bar { display: flex; gap: 8px; align-items: center; padding: 6px 10px; background: #2b2d31; font-size: 12px; }
+  .screen-stage { flex: 1; display: flex; align-items: center; justify-content: center; overflow: hidden; position: relative; }
+  #canvas { max-width: 100%; max-height: 100%; background: #000; touch-action: none; user-select: none; }
+  .side { width: 320px; display: flex; flex-direction: column; gap: 8px; overflow: hidden; }
+  .panel { background: #2b2d31; border-radius: 8px; padding: 10px; }
+  .panel h3 { font-size: 13px; margin-bottom: 8px; color: #9bb0d6; }
+  .btn-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+  .btn-grid button { padding: 9px 0; font-size: 12px; }
+  .row { display: flex; gap: 6px; align-items: center; margin-bottom: 6px; }
+  .row label { font-size: 12px; min-width: 56px; }
+  .log { font-family: Consolas, monospace; font-size: 11px; height: 120px; overflow: auto; background: #15161a; border-radius: 6px; padding: 6px; }
+  .filelist { max-height: 200px; overflow: auto; font-size: 12px; }
+  .filelist div { padding: 4px 6px; border-radius: 4px; display: flex; justify-content: space-between; }
+  .filelist div:hover { background: #3a3d43; cursor: pointer; }
+  .filelist .dir { color: #9bb0d6; }
+  /* IP 弹窗 */
+  .modal-mask { position: fixed; inset: 0; background: rgba(0,0,0,.6); display: flex; align-items: center; justify-content: center; z-index: 50; }
+  .modal { background: #2b2d31; border-radius: 12px; padding: 24px; width: 360px; box-shadow: 0 8px 32px rgba(0,0,0,.5); }
+  .modal h2 { font-size: 18px; margin-bottom: 6px; }
+  .modal p { font-size: 12px; color: #aaa; margin-bottom: 14px; }
+  .modal input { width: 100%; margin-bottom: 12px; font-size: 15px; padding: 9px; }
+  .modal button { width: 100%; padding: 10px; }
+  .tabs { display: flex; gap: 4px; margin-bottom: 8px; }
+  .tabs button { flex: 1; padding: 6px; font-size: 12px; background: #3a3d43; }
+  .tabs button.active { background: #3b6fb5; }
+  .tab-body { flex: 1; overflow: auto; }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+
+<div class="topbar">
+  <h1>安卓远程控制</h1>
+  <span id="ipPill" class="pill bad">未连接</span>
+  <span id="fpsPill" class="pill">0 fps</span>
+  <button id="btnReconnect">重连/换IP</button>
+</div>
+
+<div class="main">
+  <!-- 屏幕 -->
+  <div class="screen-wrap">
+    <div class="screen-bar">
+      <span id="screenInfo">等待画面…</span>
+      <span style="margin-left:auto">左键=点击/滑动 · 右键=长按 · 滚轮=音量</span>
+    </div>
+    <div class="screen-stage">
+      <canvas id="canvas" width="1080" height="1920"></canvas>
+    </div>
+  </div>
+
+  <!-- 侧栏 -->
+  <div class="side">
+    <div class="tabs">
+      <button class="tab-btn active" data-tab="ctrl">控制</button>
+      <button class="tab-btn" data-tab="file">文件</button>
+      <button class="tab-btn" data-tab="set">设置</button>
+    </div>
+    <div class="tab-body">
+      <!-- 控制面板 -->
+      <div class="panel tab-pane" id="pane-ctrl">
+        <h3>系统按键</h3>
+        <div class="btn-grid">
+          <button data-k="back">返回</button>
+          <button data-k="home">主页</button>
+          <button data-k="recents">最近</button>
+          <button data-k="menu">菜单</button>
+          <button data-k="power">电源</button>
+          <button data-k="volume_up">音量+</button>
+          <button data-k="volume_down">音量-</button>
+          <button data-k="volume_mute">静音</button>
+        </div>
+        <h3 style="margin-top:10px">方向键（机顶盒）</h3>
+        <div class="btn-grid">
+          <button></button>
+          <button data-k="dpad_up">↑</button>
+          <button></button>
+          <button data-k="escape">ESC</button>
+          <button data-k="dpad_left">←</button>
+          <button data-k="dpad_center">OK</button>
+          <button data-k="dpad_right">→</button>
+          <button data-k="enter">回车</button>
+          <button></button>
+          <button data-k="dpad_down">↓</button>
+          <button></button>
+          <button data-k="del">删除</button>
+        </div>
+        <h3 style="margin-top:10px">媒体按键</h3>
+        <div class="btn-grid">
+          <button data-m="prev">上一曲</button>
+          <button data-m="play_pause">播放/暂停</button>
+          <button data-m="next">下一曲</button>
+          <button data-m="stop">停止</button>
+        </div>
+        <h3 style="margin-top:10px">文字输入</h3>
+        <div class="row">
+          <input type="text" id="textInput" placeholder="输入文字后回车发送" style="flex:1" />
+          <button id="btnSendText">发送</button>
+        </div>
+        <div style="font-size:11px;color:#888">提示：焦点不在输入框时，键盘方向键/回车/退格/空格会直接发送到设备。</div>
+      </div>
+
+      <!-- 文件面板 -->
+      <div class="panel tab-pane hidden" id="pane-file">
+        <h3>文件管理</h3>
+        <div class="row">
+          <input type="text" id="filePath" value="/sdcard" style="flex:1" />
+          <button id="btnGoDir">进入</button>
+        </div>
+        <div class="filelist" id="fileList"></div>
+        <div class="row" style="margin-top:8px">
+          <input type="file" id="uploadFile" style="flex:1" />
+          <button id="btnUpload" class="primary">上传</button>
+        </div>
+        <div style="font-size:11px;color:#888">点击文件夹进入，点击文件下载。</div>
+      </div>
+
+      <!-- 设置面板 -->
+      <div class="panel tab-pane hidden" id="pane-set">
+        <h3>画面与音频</h3>
+        <div class="row">
+          <label>画质</label>
+          <input type="range" id="quality" min="10" max="100" value="50" style="flex:1" />
+          <span id="qVal" style="width:34px;text-align:right">50</span>
+        </div>
+        <div class="row">
+          <label>屏幕</label>
+          <input type="checkbox" id="screenOn" checked /> 开启
+          <label style="margin-left:12px">音频</label>
+          <input type="checkbox" id="audioOn" checked /> 开启
+        </div>
+        <h3 style="margin-top:10px">键盘映射</h3>
+        <div class="row">
+          <input type="checkbox" id="kbdOn" checked style="margin-right:6px" />
+          <span style="font-size:12px">启用键盘控制（方向键/功能键/字母数字）</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <h3>日志</h3>
+      <div class="log" id="log"></div>
+    </div>
+  </div>
+</div>
+
+<!-- IP 输入弹窗 -->
+<div class="modal-mask" id="ipModal">
+  <div class="modal">
+    <h2>请输入被控设备 IP</h2>
+    <p>同一局域网内安卓被控端显示的内网 IP，端口默认 9090(控制) / 9091(文件)。</p>
+    <input type="text" id="ipInput" placeholder="例如 192.168.1.100" />
+    <button class="primary" id="btnConnect">连接</button>
+  </div>
+</div>
+
+<script>
+const WS_PORT = 9090, HTTP_PORT = 9091;
+let ws = null, ip = '', httpBase = '';
+let screenW = 1080, screenH = 1920;
+let audioCtx = null, nextAudioTime = 0;
+let frameCount = 0, fpsTimer = 0;
+
+const $ = id => document.getElementById(id);
+const canvas = $('canvas'), ctx = canvas.getContext('2d');
+const logEl = $('log');
+
+function log(msg) {
+  const t = new Date().toLocaleTimeString();
+  logEl.innerHTML = `[${t}] ${msg}<br>` + logEl.innerHTML;
+  // 限制条数
+  const lines = logEl.innerHTML.split('<br>');
+  if (lines.length > 60) logEl.innerHTML = lines.slice(0, 60).join('<br>');
+}
+
+/* ---------- 连接 ---------- */
+function connect(targetIp) {
+  ip = targetIp.trim();
+  if (!ip) { log('IP 不能为空'); return; }
+  httpBase = `http://${ip}:${HTTP_PORT}`;
+  $('ipPill').textContent = '连接中…';
+  $('ipPill').className = 'pill';
+  try { if (ws) ws.close(); } catch (e) {}
+  ws = new WebSocket(`ws://${ip}:${WS_PORT}`);
+  ws.binaryType = 'arraybuffer';
+  ws.onopen = () => {
+    $('ipModal').classList.add('hidden');
+    $('ipPill').textContent = ip;
+    $('ipPill').className = 'pill ok';
+    log('已连接 ' + ip);
+    send({ type: 'hello' });
+    if (localStorage) localStorage.setItem('rc_ip', ip);
+  };
+  ws.onclose = () => {
+    $('ipPill').textContent = '已断开';
+    $('ipPill').className = 'pill bad';
+    log('连接已断开');
+  };
+  ws.onerror = () => { log('连接错误'); };
+  ws.onmessage = onMessage;
+}
+
+function send(obj) {
+  if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(obj));
+}
+
+/* ---------- 消息处理 ---------- */
+let lastImg = null;
+function onMessage(ev) {
+  if (typeof ev.data === 'string') {
+    let o;
+    try { o = JSON.parse(ev.data); } catch (e) { return; }
+    if (o.type === 'screen_info') {
+      screenW = o.width; screenH = o.height;
+      canvas.width = screenW; canvas.height = screenH;
+      $('screenInfo').textContent = `${screenW}×${screenH}`;
+    } else if (o.type === 'file_list_result') {
+      renderFiles(o.path, o.files || []);
+    } else if (o.type === 'msg' || o.type === 'error') {
+      log('服务端：' + (o.text || ''));
+    }
+    return;
+  }
+  // 二进制：首字节类型
+  const buf = new Uint8Array(ev.data);
+  if (buf.length < 2) return;
+  const type = buf[0];
+  const payload = buf.subarray(1);
+  if (type === 0x01) {
+    // 屏幕帧 JPEG
+    const blob = new Blob([payload], { type: 'image/jpeg' });
+    const url = URL.createObjectURL(blob);
+    const img = new Image();
+    img.onload = () => {
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      URL.revokeObjectURL(url);
+      frameCount++;
+    };
+    img.src = url;
+  } else if (type === 0x02) {
+    feedAudio(payload.buffer);
+  }
+}
+
+/* ---------- 音频播放 ---------- */
+function feedAudio(arrayBuf) {
+  try {
+    if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+    const view = new Int16Array(arrayBuf);
+    const buf = audioCtx.createBuffer(1, view.length, 44100);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < view.length; i++) data[i] = view[i] / 32768;
+    const src = audioCtx.createBufferSource();
+    src.buffer = buf;
+    src.connect(audioCtx.destination);
+    const now = audioCtx.currentTime;
+    if (nextAudioTime < now) nextAudioTime = now;
+    src.start(nextAudioTime);
+    nextAudioTime += buf.duration;
+  } catch (e) { /* 忽略音频错误 */ }
+}
+
+/* ---------- 屏幕坐标映射 ---------- */
+function toScreenX(clientX) {
+  const r = canvas.getBoundingClientRect();
+  return Math.round((clientX - r.left) / r.width * screenW);
+}
+function toScreenY(clientY) {
+  const r = canvas.getBoundingClientRect();
+  return Math.round((clientY - r.top) / r.height * screenH);
+}
+
+/* ---------- 鼠标/触摸交互 ---------- */
+let drag = null;
+function pointerDown(x, y, button) {
+  drag = { sx: x, sy: y, x, y, t: Date.now(), moved: false, button };
+}
+function pointerMove(x, y) {
+  if (!drag) return;
+  drag.x = x; drag.y = y;
+  if (Math.hypot(x - drag.sx, y - drag.sy) > 12) drag.moved = true;
+}
+function pointerUp() {
+  if (!drag) return;
+  const dt = Date.now() - drag.t;
+  if (drag.button === 2) {
+    // 右键 = 长按
+    send({ type: 'long_click', x: drag.sx, y: drag.sy, duration: 800 });
+  } else if (!drag.moved) {
+    send({ type: 'click', x: drag.x, y: drag.y });
+  } else {
+    send({ type: 'swipe', x1: drag.sx, y1: drag.sy, x2: drag.x, y2: drag.y, duration: Math.max(100, dt) });
+  }
+  drag = null;
+}
+
+canvas.addEventListener('mousedown', e => { e.preventDefault(); pointerDown(toScreenX(e.clientX), toScreenY(e.clientY), e.button); });
+canvas.addEventListener('mousemove', e => { if (drag) pointerMove(toScreenX(e.clientX), toScreenY(e.clientY)); });
+window.addEventListener('mouseup', pointerUp);
+canvas.addEventListener('contextmenu', e => e.preventDefault());
+// 触摸
+canvas.addEventListener('touchstart', e => { e.preventDefault(); const t = e.touches[0]; pointerDown(toScreenX(t.clientX), toScreenY(t.clientY), 0); }, { passive: false });
+canvas.addEventListener('touchmove', e => { e.preventDefault(); const t = e.touches[0]; pointerMove(toScreenX(t.clientX), toScreenY(t.clientY)); }, { passive: false });
+canvas.addEventListener('touchend', e => { e.preventDefault(); pointerUp(); }, { passive: false });
+// 滚轮调音量
+canvas.addEventListener('wheel', e => {
+  e.preventDefault();
+  send({ type: 'key_name', name: e.deltaY < 0 ? 'volume_up' : 'volume_down' });
+}, { passive: false });
+
+/* ---------- 键盘 ---------- */
+const keyMap = {
+  'ArrowUp': 'dpad_up', 'ArrowDown': 'dpad_down', 'ArrowLeft': 'dpad_left', 'ArrowRight': 'dpad_right',
+  'Enter': 'enter', 'Escape': 'escape', 'Backspace': 'del', 'Tab': 'tab', ' ': 'space'
+};
+document.addEventListener('keydown', e => {
+  if (!$('kbdOn').checked) return;
+  const tag = (e.target.tagName || '').toLowerCase();
+  if (tag === 'input' || tag === 'textarea') return;
+  if (keyMap[e.key]) {
+    e.preventDefault();
+    send({ type: 'key_name', name: keyMap[e.key] });
+  } else if (e.key.length === 1) {
+    // 可见字符：直接输入
+    e.preventDefault();
+    send({ type: 'text', text: e.key });
+  }
+});
+
+/* ---------- 按钮绑定 ---------- */
+document.querySelectorAll('[data-k]').forEach(b => {
+  b.addEventListener('click', () => send({ type: 'key_name', name: b.dataset.k }));
+});
+document.querySelectorAll('[data-m]').forEach(b => {
+  b.addEventListener('click', () => send({ type: 'media', action: b.dataset.m }));
+});
+$('btnSendText').addEventListener('click', sendText);
+$('textInput').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); sendText(); } });
+function sendText() {
+  const v = $('textInput').value;
+  if (v) { send({ type: 'text', text: v }); $('textInput').value = ''; }
+}
+
+/* ---------- 文件管理 ---------- */
+function listDir(path) {
+  $('filePath').value = path;
+  send({ type: 'file_list', path: path });
+}
+function renderFiles(path, files) {
+  const el = $('fileList');
+  el.innerHTML = '';
+  // 返回上级
+  if (path && path !== '/') {
+    const parent = path.replace(/\/+$/, '').replace(/\/[^/]+$/, '') || '/';
+    const d = document.createElement('div');
+    d.className = 'dir';
+    d.innerHTML = '<span>📁 ..</span><span>上级</span>';
+    d.onclick = () => listDir(parent);
+    el.appendChild(d);
+  }
+  files.forEach(f => {
+    const d = document.createElement('div');
+    d.className = f.dir ? 'dir' : '';
+    const full = (path === '/' ? '' : path) + '/' + f.name;
+    d.innerHTML = `<span>${f.dir ? '📁 ' : '📄 '}${f.name}</span><span>${f.dir ? '' : humanSize(f.size)}</span>`;
+    d.onclick = () => {
+      if (f.dir) listDir(full);
+      else window.open(`${httpBase}/download?path=${encodeURIComponent(full)}`, '_blank');
+    };
+    el.appendChild(d);
+  });
+}
+function humanSize(n) {
+  if (n < 1024) return n + 'B';
+  if (n < 1048576) return (n / 1024).toFixed(1) + 'K';
+  if (n < 1073741824) return (n / 1048576).toFixed(1) + 'M';
+  return (n / 1073741824).toFixed(2) + 'G';
+}
+$('btnGoDir').addEventListener('click', () => listDir($('filePath').value));
+$('btnUpload').addEventListener('click', () => {
+  const f = $('uploadFile').files[0];
+  if (!f) { log('请选择文件'); return; }
+  const dir = $('filePath').value;
+  const form = new FormData();
+  form.append('file', f);
+  log('上传中：' + f.name);
+  fetch(`${httpBase}/upload?path=${encodeURIComponent(dir)}&name=${encodeURIComponent(f.name)}`, {
+    method: 'POST', body: form
+  }).then(r => r.json()).then(r => {
+    log('上传结果：' + JSON.stringify(r));
+    listDir(dir);
+  }).catch(e => log('上传失败：' + e));
+});
+
+/* ---------- 设置 ---------- */
+$('quality').addEventListener('input', e => {
+  $('qVal').textContent = e.target.value;
+});
+$('quality').addEventListener('change', e => send({ type: 'screen_quality', quality: parseInt(e.target.value) }));
+$('screenOn').addEventListener('change', e => send({ type: 'screen', on: e.target.checked }));
+$('audioOn').addEventListener('change', e => send({ type: 'audio', on: e.target.checked }));
+
+/* ---------- 标签切换 ---------- */
+document.querySelectorAll('.tab-btn').forEach(b => {
+  b.addEventListener('click', () => {
+    document.querySelectorAll('.tab-btn').forEach(x => x.classList.remove('active'));
+    b.classList.add('active');
+    document.querySelectorAll('.tab-pane').forEach(p => p.classList.add('hidden'));
+    $('pane-' + b.dataset.tab).classList.remove('hidden');
+    if (b.dataset.tab === 'file') listDir($('filePath').value);
+  });
+});
+
+/* ---------- IP 弹窗 ---------- */
+$('btnConnect').addEventListener('click', () => connect($('ipInput').value));
+$('ipInput').addEventListener('keydown', e => { if (e.key === 'Enter') connect($('ipInput').value); });
+$('btnReconnect').addEventListener('click', () => $('ipModal').classList.remove('hidden'));
+
+/* ---------- FPS ---------- */
+setInterval(() => {
+  $('fpsPill').textContent = frameCount + ' fps';
+  frameCount = 0;
+}, 1000);
+
+/* ---------- 初始化 ---------- */
+(function init() {
+  const saved = localStorage.getItem('rc_ip');
+  if (saved) $('ipInput').value = saved;
+  // 画占位
+  ctx.fillStyle = '#000'; ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.fillStyle = '#666'; ctx.font = '40px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('等待连接…', canvas.width / 2, canvas.height / 2);
+})();
+</script>
+</body>
+</html>
