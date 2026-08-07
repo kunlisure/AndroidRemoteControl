@@ -89,18 +89,35 @@ public class RemoteService extends Service {
         input = new InputExecutor();
         fileManager = new FileManager();
 
-        screenCapture = new ScreenCapture(this, projection, jpeg -> sendBinary((byte) 0x01, jpeg));
-        audioCapture = new AudioCapture(this, projection, pcm -> sendBinary((byte) 0x02, pcm));
-
-        screenCapture.start();
-        audioCapture.start();
-
+        // 1. 先启动 WebSocket + HTTP 服务器（核心通信，必须成功）
         controlServer = new ControlServer(WS_PORT, this);
         controlServer.setReuseAddr(true);
         controlServer.start();
+        Thread.sleep(300); // 等待 WebSocket 绑定完成
 
         fileServer = new FileServer(HTTP_PORT, fileManager);
         fileServer.start();
+        Thread.sleep(200);
+
+        // 2. 屏幕捕获（失败不影响服务，只是没有画面）
+        try {
+            screenCapture = new ScreenCapture(this, projection, jpeg -> sendBinary((byte) 0x01, jpeg));
+            screenCapture.start();
+            AppLog.log("屏幕捕获已启动");
+        } catch (Throwable t) {
+            AppLog.log("屏幕捕获失败(不影响连接)：" + t.getMessage());
+            screenCapture = null;
+        }
+
+        // 3. 音频捕获（失败不影响服务）
+        try {
+            audioCapture = new AudioCapture(this, projection, pcm -> sendBinary((byte) 0x02, pcm));
+            audioCapture.start();
+            AppLog.log("音频捕获已启动");
+        } catch (Throwable t) {
+            AppLog.log("音频捕获失败(不影响连接)：" + t.getMessage());
+            audioCapture = null;
+        }
     }
 
     static void sendBinary(byte type, byte[] payload) {
